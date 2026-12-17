@@ -1,12 +1,14 @@
 # 《恶意不息》1.0 Beta 简中补丁
 
-[下载 Windows 汉化包](https://github.com/mcq1212/nrftw-zh-cn/releases/download/v1.0.0-36786/NRFTW-ZH-36786-v1.0.0.zip) · [发布记录与校验值](https://github.com/mcq1212/nrftw-zh-cn/releases/tag/v1.0.0-36786) · [反馈问题](https://github.com/mcq1212/nrftw-zh-cn/issues)
+[下载 Windows 汉化包](https://github.com/mcq1212/nrftw-zh-cn/releases/download/v1.0.0-36786/NRFTW-ZH-36786-v1.0.0.zip) · [发布记录与校验值](https://github.com/mcq1212/nrftw-zh-cn/releases/tag/v1.0.0-36786) · [B 站一分钟教程](https://www.bilibili.com/video/BV1pWU4zHE8o) · [反馈问题](https://github.com/mcq1212/nrftw-zh-cn/issues)
 
 仅适用于 **Windows x64 版 No Rest for the Wicked Playtest，游戏内 Build 36786**。Steam 应用编号为 5836560。正式版和其他版本请勿安装。
 
 这个版本已经有部分中文。补丁参考旧版译名，按测试版英文说明补齐 1,164 条空白、修订 297 条已有译文，另将主菜单的在线和离线状态改成中文，共 1,463 处。覆盖角色创建、职业特质、符文、操作提示、对话、耕作和酒馆小游戏。例如冰球说明补出了基础 100%、蓄力最高 220% 的寒冰伤害。补丁只改说明，不改变实际伤害。
 
 这是民间项目，翻译有 AI 辅助。部分技能名、剧情对白和排版仍需在游戏中核对。两个直接写在场景里的在线状态标签，在其他语言下也会显示中文。未逐场景验证，不承诺覆盖全部文本或联机兼容性。
+
+[![《恶意不息》1.0 Beta 简中补丁介绍与安装教程](cover.jpg)](https://www.bilibili.com/video/BV1pWU4zHE8o)
 
 ## 安装
 
@@ -30,3 +32,4 @@
 - 发布测试按 9 个包逐一核验了原版及汉化版文件哈希与还原数据。此检查不等同于通关测试。
 
 游戏及相关名称归原权利人所有。本项目与开发商、发行商无隶属关系。
+
