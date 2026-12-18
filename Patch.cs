@@ -1,4 +1,4 @@
-// Build 36786 / Windows x64 / .NET Framework 4.8
+// Build 36823 / Windows x64 / .NET Framework 4.8
 using System;
 using System.IO;
 using System.IO.Compression;
@@ -34,14 +34,33 @@ public static class Patch {
     public static Bundle[] ReadPlan() {
         strings = Load<Dictionary<string,string>>(Path.Combine(home,"strings.json"));
         Bundle[] files=Load<Bundle[]>(Path.Combine(home,"layout.json"));
-        Require(files.Length==9 && strings.Count==1463,"补丁数据不完整。");
+        Require(files.Length==9 && strings.Count==1544,"补丁数据不完整。");
         foreach(Bundle item in files)
-            Require(Regex.IsMatch(item.name,@"^[a-zA-Z0-9_]+\.bundle$"),"资源文件名不正确。");
+            Require(item.before!=item.after && Regex.IsMatch(item.name,@"^[a-zA-Z0-9_]+\.bundle$"),"资源文件名不正确。");
         return files;
     }
     static void Require(bool ok,string reason) { if(!ok) throw new IOException(reason); }
     static void Guard() {
         Require(Process.GetProcessesByName("NoRestForTheWicked").Length==0,"请先退出游戏。");
+    }
+    public class VersionInfo { public int BuildID {get;set;} }
+    public class MetaInfo { public Flags Config {get;set;} }
+    public class Flags { public bool PtrBuild {get;set;} }
+    static void CheckBranch(string root) {
+        var stream=Path.Combine(root,data,"StreamingAssets");
+        string version=Path.Combine(stream,"build_version.json");
+        string meta=Path.Combine(stream,"build-meta.json");
+        Require(File.Exists(version) && File.Exists(meta),"找不到游戏版本信息。请确认已选择主游戏的 experimental 分支。");
+        var info=Load<MetaInfo>(meta);
+        Require(info!=null && info.Config!=null && info.Config.PtrBuild,"当前不是测试版。请在 Steam 切换到 experimental 分支。");
+        var build=Load<VersionInfo>(version);
+        Require(build!=null && build.BuildID==36823,"仅支持 experimental 测试版 Build 36823，请检查游戏版本。");
+        var manifest=Path.GetFullPath(Path.Combine(root,@"..\..\appmanifest_1371980.acf"));
+        if(File.Exists(manifest)) {
+            var mounted=Regex.Match(File.ReadAllText(manifest),@"""MountedConfig""\s*\{([^{}]*)\}",RegexOptions.IgnoreCase);
+            Require(mounted.Success && Regex.IsMatch(mounted.Groups[1].Value,@"""BetaKey""\s+""experimental""",RegexOptions.IgnoreCase),
+                "Steam 当前安装的分支不是 experimental。请核对分支并等待更新完成。");
+        }
     }
     static string Locate(string given) {
         var folders=new List<string>();
@@ -56,15 +75,20 @@ public static class Patch {
                     foreach(Match m in Regex.Matches(File.ReadAllText(vdf),"\"path\"\\s+\"([^\"]+)\""))
                         libraries.Add(m.Groups[1].Value.Replace(@"\\",@"\"));
                 foreach(string lib in libraries)
-                    folders.Add(Path.Combine(lib,@"steamapps\common\No Rest for the Wicked Playtest"));
+                    folders.Add(Path.Combine(lib,@"steamapps\common\NoRestForTheWicked"));
             }
         }
+        string candidate=null;
         foreach(string folder in folders) {
             var root=Path.GetFullPath(folder);
-            if(File.Exists(Path.Combine(root,data,@"StreamingAssets\build_version.json"))) return root;
+            if(!File.Exists(Path.Combine(root,data,@"StreamingAssets\build_version.json"))) continue;
+            if(candidate==null)candidate=root;
+            try { CheckBranch(root); return root; }
+            catch(IOException) { continue; }
         }
+        if(candidate!=null) return candidate;
         if(String.IsNullOrEmpty(given)){
-            Console.WriteLine("请从 Steam 浏览本地文件，粘贴 Playtest 游戏目录后回车。");
+            Console.WriteLine("请从 Steam 浏览本地文件，粘贴 主游戏 NoRestForTheWicked 的目录后回车。");
             var input=Console.ReadLine();
             if(!String.IsNullOrWhiteSpace(input)) return Locate(input.Trim().Trim('"'));
         }
@@ -110,7 +134,7 @@ public static class Patch {
         var reverse=new List<Edit>();
         var buf=new byte[4*1024*1024];
         using(var f=new FileStream(src, FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan))
-        using(var w=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536))
+        using(Stream w=dest==null ? Stream.Null : new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536))
         using(var h=new SHA256Cng())
         using(var g=new SHA256Cng()){
             int percent=0;
@@ -135,31 +159,32 @@ public static class Patch {
                 else if(op.kind=="zh" && !undo)b=Encode(strings[op.data]);
                 else if(op.kind=="bytes")b=Convert.FromBase64String(op.data);
                 else throw new IOException("无效的操作。");
-                if(!undo)reverse.Add(new Edit {at=w.Position,remove=b.Length,kind=table?"offsets":"bytes",
+                if(!undo && dest!=null)reverse.Add(new Edit {at=w.Position,remove=b.Length,kind=table?"offsets":"bytes",
                     data=table ? op.data : Convert.ToBase64String(a)});
                 Feed(g,b,b.Length);w.Write(b,0,b.Length);
             }
             Console.WriteLine();
             Require(Digest(h)==(undo?plan.patched:plan.original),"源文件不匹配。请检查版本、其他模组或 Steam 更新。");
-            Require(Digest(g)==(undo?plan.original:plan.patched) && w.Length==(undo?plan.before:plan.after),"生成文件校验失败。");
-            w.Flush(true);
+            Require(Digest(g)==(undo?plan.original:plan.patched) && (dest==null || w.Length==(undo?plan.before:plan.after)),"生成文件校验失败。");
+            if(dest!=null)((FileStream)w).Flush(true);
         }
         return json.Serialize(reverse);
     }
-    static void Change(Bundle r,string path,string backup,bool undo) {
-        string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+    static void Change(string root,Bundle r,string path,string backup,bool undo) {
+        string tmp=Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
         DateTime t=File.GetLastWriteTimeUtc(path);
         try {
             string original=Generate(r,path,tmp,backup,undo);
             if(!undo) {
                 if(File.Exists(backup))Require(File.ReadAllText(backup)==original,"已存在其他版本的备份。");
                 else {
-                    var partial=backup+"."+Guid.NewGuid().ToString("N");
+                    var partial=Path.Combine(Path.GetDirectoryName(backup), Path.GetRandomFileName());
                     File.WriteAllText(partial,original);
                     File.Move(partial,backup);
                 }
             }
             Guard();
+            CheckBranch(root);
             Require(File.GetLastWriteTimeUtc(path)==t,"处理期间游戏文件已更新。");
             File.Replace(tmp,path,null);
         } finally {if(File.Exists(tmp))File.Delete(tmp);}
@@ -167,26 +192,33 @@ public static class Patch {
     public static int Main(string[] args) {
         try {
             Console.OutputEncoding=Encoding.UTF8;
-            Console.WriteLine("恶意不息  |  1.0 Beta 民间简中补丁  |  Build 36786");
-            Require(args.Length>0 && (args[0]=="install"||args[0]=="restore"||args[0]=="check"),"请用安装或还原脚本启动。");
+            Console.WriteLine("恶意不息  |  1.0 Beta 简中补丁  |  experimental  |  Build 36823");
+            Require(args.Length>0 && (args[0]=="install"||args[0]=="restore"||args[0]=="check"||args[0]=="verify"),"请用安装或还原脚本启动。");
             bool undo=args[0]=="restore";
             var root=Locate(args.Length>1?args[1]:null);
-            var stream=Path.Combine(root,data,"StreamingAssets");
-            Require(Regex.IsMatch(File.ReadAllText(Path.Combine(stream,"build_version.json")),"\"BuildID\"\\s*:\\s*36786\\s*[,}]"),"仅支持 Playtest 36786，未修改文件。");
+            CheckBranch(root);
             string dir=Path.Combine(root,data,sub);
-            string back=Path.Combine(root,"NRFTW-zh-backup-36786");
+            string back=Path.Combine(root,"NRFTW-zh-backup-36823");
             var files=ReadPlan();
             var todo=new List<Bundle>();
             Console.WriteLine(root);
             foreach(var r in files) {
                 long n=new FileInfo(Path.Combine(dir,r.name)).Length;
                 Require(n==r.before||n==r.after,"资源大小不符，已停止。");
+                if(args[0]=="verify") {
+                    Console.WriteLine("SHA-256  {0}",r.name);
+                    // Simulate the whole operation and check both hashes without a temporary file.
+                    var backup=Path.Combine(back,r.name+".json");
+                    Require(n==r.before || File.Exists(backup),"缺少汉化后的还原数据。");
+                    Generate(r,Path.Combine(dir,r.name),null,backup,n==r.after);
+                }
                 if(n==(undo?r.after:r.before)){
                     Require(!undo||File.Exists(Path.Combine(back,r.name+".json")),"缺少本机还原数据，请使用 Steam 验证文件完整性。");
                     todo.Add(r);
                 }
             }
             Console.WriteLine("按文件大小判断，已汉化 {0}/9 个资源包。",undo?todo.Count:9-todo.Count);
+            if(args[0]=="verify"){ Console.WriteLine("9 个资源包的原版与汉化版 SHA-256 均匹配。");return 0; }
             if(args[0]=="check" || todo.Count==0)return 0;
             Guard();
             Require(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace>=26000000000L,"请在游戏盘保留至少 26 GB 可用空间。");
@@ -196,10 +228,11 @@ public static class Patch {
             int index=0;
             foreach(var r in todo){
                 Guard();
+                CheckBranch(root);
                 Console.WriteLine("[{0}/{1}] {2}",++index,todo.Count,r.name);
-                Change(r,Path.Combine(dir,r.name),Path.Combine(back,r.name+".json"),undo);
+                Change(root,r,Path.Combine(dir,r.name),Path.Combine(back,r.name+".json"),undo);
             }
-            Console.WriteLine(undo?"已还原原版。":"汉化完成。请在 Steam 启动 Playtest，语言选择简体中文。");
+            Console.WriteLine(undo?"已还原原版。":"汉化完成。请在 Steam 启动《恶意不息》experimental 分支，语言选择简体中文。");
             return 0;
         } catch(Exception e) {
             Console.Error.WriteLine("已停止。"+e.Message);
